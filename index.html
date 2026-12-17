@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mes enveloppes, gestionnaire de dépenses</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef2f0;--card:#fff;--ink:#14302b;--mute:#566b66;--line:#cfdad6;--vie:#2563a8;--ep:#1d7a55;--loi:#a8478a;--bad:#b3261e}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1c1a;--card:#172825;--ink:#e6efec;--mute:#9bb0aa;--line:#2d433e;--vie:#6fa8e8;--ep:#55c296;--loi:#e28cc6;--bad:#ff8a80}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:720px;margin:auto;padding:20px 16px 48px}
+h1{font-size:1.6rem;margin:0 0 4px}h2{font-size:1.15rem;margin:32px 0 10px}
+p{margin:4px 0}.mute{color:var(--mute);font-size:.9rem}
+input,select,button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:9px 12px;max-width:100%}
+button{cursor:pointer}.main{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:600}
+form{display:flex;flex-wrap:wrap;gap:8px;align-items:end}
+label{display:flex;flex-direction:column;font-size:.85rem;color:var(--mute);flex:1 1 140px}
+label input,label select{color:var(--ink);font-size:1rem}
+.env{background:var(--card);border-left:8px solid var(--c);border-radius:10px;padding:12px 16px;margin:10px 0}
+.top{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap}
+.big{font-size:1.8rem;font-weight:700}.bad{color:var(--bad)}
+.bar{height:8px;background:var(--line);border-radius:4px;overflow:hidden;margin:6px 0}.bar i{display:block;height:100%;background:var(--c)}
+ul{list-style:none;padding:0;margin:8px 0}li{display:flex;gap:10px;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+li span:first-child{flex:1;min-width:0;overflow-wrap:anywhere}li button{padding:2px 10px}
+details{background:var(--card);border-radius:10px;padding:10px 16px;margin:8px 0}summary{cursor:pointer;font-weight:600}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>Mes enveloppes</h1>
+<p class="mute" id="info">50 % vie, 30 % épargne, 20 % loisirs.</p>
+<p class="bad" id="warn" hidden>La sauvegarde est indisponible ici : les données seront perdues à la fermeture.</p>
+
+<form id="salForm">
+  <label>Salaire net (€)<input id="sal" type="number" min="0.01" step="0.01" required></label>
+  <label>Reçu le<input id="salDate" type="date" required></label>
+  <button class="main" id="salBtn">Commencer</button>
+  <button type="button" id="cancel" hidden>Annuler</button>
+</form>
+
+<div id="app" hidden>
+  <div class="row"><button class="main" id="received">Salaire reçu</button><button id="edit">Modifier le salaire ou la date</button></div>
+  <div id="envs"></div>
+
+  <h2>Ajouter une dépense</h2>
+  <form id="expForm">
+    <label>Description<input id="label" required maxlength="80"></label>
+    <label>Montant (€)<input id="amount" type="number" min="0.01" step="0.01" required></label>
+    <label>Catégorie<select id="cat"><option value="vie">Vie</option><option value="loi">Loisirs</option></select></label>
+    <label>Date<input id="date" type="date" required></label>
+    <button class="main">Ajouter</button>
+  </form>
+
+  <h2>Dépenses du mois en cours</h2>
+  <ul id="list"></ul>
+
+  <h2>Historique des mois passés</h2>
+  <p id="total"></p>
+  <div id="hist"></div>
+</div>
+
+<h2>Sauvegarde</h2>
+<div class="row"><button id="exp">Exporter mes données</button><button id="imp">Importer une sauvegarde</button><input id="file" type="file" accept=".json" hidden></div>
+<p class="mute" id="msg">Les données restent dans ce navigateur. Exportez-les de temps en temps.</p>
+</main>
+<script>
+const KEY='enveloppes-v1', $=id=>document.getElementById(id);
+let months=[], mode='new';
+const valid=a=>Array.isArray(a)&&a.every(m=>m&&Number.isInteger(m.salary)&&typeof m.date==='string'&&Array.isArray(m.expenses)&&m.expenses.every(e=>e&&Number.isInteger(e.amount)&&(e.cat==='vie'||e.cat==='loi')));
+try{const d=JSON.parse(localStorage.getItem(KEY)||'[]');if(valid(d))months=d}catch(e){$('warn').hidden=false}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(months))}catch(e){$('warn').hidden=false}};
+
+// Tous les montants sont stockés en centimes
+const eur=c=>(c/100).toLocaleString('fr-FR',{style:'currency',currency:'EUR'});
+const day=s=>new Date(s+'T12:00').toLocaleDateString('fr-FR',{day:'numeric',month:'long',year:'numeric'});
+const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*60000).toISOString().slice(0,10)};
+function calc(m){
+  const vie=Math.round(m.salary*.5), ep=Math.round(m.salary*.3), loi=m.salary-vie-ep;
+  const spent=c=>m.expenses.filter(e=>e.cat===c).reduce((s,e)=>s+e.amount,0);
+  const sv=spent('vie'), sl=spent('loi');
+  return{vie,ep,loi,sv,sl,rv:vie-sv,rl:loi-sl};
+}
+function el(tag,text,cls){const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n}
+
+function envelope(name,color,rest,budget,note){
+  const d=el('div',null,'env');d.style.setProperty('--c',`var(--${color})`);
+  const top=el('div',null,'top');top.append(el('strong',name),el('span',eur(rest),'big'+(rest<0?' bad':'')));
+  const bar=el('div',null,'bar'),i=el('i');i.style.width=Math.max(0,Math.min(100,budget?rest/budget*100:0))+'%';bar.append(i);
+  d.append(top,bar,el('p',note,'mute'));return d;
+}
+function items(ul,m,canDelete){
+  if(!m.expenses.length)return ul.append(el('li','Aucune dépense pour ce mois.','mute'));
+  [...m.expenses].sort((a,b)=>b.date.localeCompare(a.date)).forEach(e=>{
+    const li=el('li'),left=el('span',e.label);
+    left.append(el('div',(e.cat==='vie'?'Vie':'Loisirs')+', '+day(e.date),'mute'));
+    li.append(left,el('span',eur(e.amount)));
+    if(canDelete){const b=el('button','Supprimer');b.onclick=()=>{
+      if(b.textContent==='Supprimer'){b.textContent='Confirmer ?';return}
+      m.expenses.splice(m.expenses.indexOf(e),1);save();render()};li.append(b)}
+    ul.append(li);
+  });
+}
+function form(newMode){
+  mode=newMode;const m=months.at(-1);
+  $('salForm').hidden=!mode;
+  if(!mode)return;
+  $('sal').value=m?(m.salary/100).toFixed(2):'';
+  $('salDate').value=mode==='edit'?m.date:today();
+  $('salBtn').textContent=mode==='edit'?'Enregistrer':m?'Démarrer le nouveau mois':'Commencer';
+  $('cancel').hidden=!m;
+}
+function render(){
+  const m=months.at(-1);
+  $('app').hidden=!m;
+  if(!m)return form('new');
+  form(null);
+  const c=calc(m);
+  $('info').textContent=`Salaire de ${eur(m.salary)}, reçu le ${day(m.date)}.`;
+  $('envs').replaceChildren(
+    envelope('Vie','vie',c.rv,c.vie,`${eur(c.sv)} dépensés sur ${eur(c.vie)}`),
+    envelope('Épargne','ep',c.ep,c.ep,'30 % mis de côté ce mois-ci'),
+    envelope('Loisirs','loi',c.rl,c.loi,`${eur(c.sl)} dépensés sur ${eur(c.loi)}`));
+  $('list').replaceChildren();items($('list'),m,true);
+  $('total').textContent=`Épargne cumulée (30 % de chaque mois, en cours inclus) : ${eur(months.reduce((s,x)=>s+calc(x).ep,0))}`;
+  const past=months.slice(0,-1).reverse();
+  $('hist').replaceChildren(...past.map(x=>{
+    const r=calc(x),d=el('details'),ul=el('ul'),net=r.rv+r.rl;
+    d.append(el('summary',`Salaire du ${day(x.date)} : ${net<0?'dépassement de '+eur(-net):'reste '+eur(net)}`),
+      el('p',`Vie : ${eur(r.sv)} dépensés, résultat ${eur(r.rv)}`),
+      el('p',`Loisirs : ${eur(r.sl)} dépensés, résultat ${eur(r.rl)}`),
+      el('p',`Épargne : ${eur(r.ep)}`),ul);
+    items(ul,x,false);return d;
+  }));
+  if(!past.length)$('hist').append(el('p','Votre premier bilan apparaîtra au prochain « Salaire reçu ».','mute'));
+}
+
+$('salForm').onsubmit=e=>{
+  e.preventDefault();
+  const salary=Math.round($('sal').value*100),date=$('salDate').value;
+  if(mode==='edit')Object.assign(months.at(-1),{salary,date});
+  else months.push({salary,date,expenses:[]});
+  save();render();
+};
+$('expForm').onsubmit=e=>{
+  e.preventDefault();
+  months.at(-1).expenses.push({label:$('label').value.trim(),amount:Math.round($('amount').value*100),cat:$('cat').value,date:$('date').value});
+  save();render();$('label').value=$('amount').value='';$('label').focus();
+};
+$('received').onclick=()=>form('new');
+$('edit').onclick=()=>form('edit');
+$('cancel').onclick=()=>form(null);
+$('exp').onclick=()=>{
+  const a=el('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(months)],{type:'application/json'}));
+  a.download=`depenses-${today()}.json`;a.click();
+};
+$('imp').onclick=()=>$('file').click();
+$('file').onchange=async()=>{
+  try{const d=JSON.parse(await $('file').files[0].text());if(!valid(d))throw 0;months=d;save();render();$('msg').textContent='Sauvegarde importée.'}
+  catch(e){$('msg').textContent='Ce fichier n’est pas une sauvegarde valide.'}
+  $('file').value='';
+};
+$('date').value=today();
+render();
+</script>
+</body>
+</html>
