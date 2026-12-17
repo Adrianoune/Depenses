@@ -80,7 +80,12 @@ function calc(m){
   const vie=Math.round(m.salary*.5), ep=Math.round(m.salary*.3), loi=m.salary-vie-ep;
   const spent=c=>m.expenses.filter(e=>e.cat===c).reduce((s,e)=>s+e.amount,0);
   const sv=spent('vie'), sl=spent('loi');
-  return{vie,ep,loi,sv,sl,rv:vie-sv,rl:loi-sl};
+  // Une enveloppe vide puise dans l'autre, puis dans l'épargne
+  const freeV=Math.max(0,vie-sv), freeL=Math.max(0,loi-sl);
+  const overV=Math.max(0,sv-vie), overL=Math.max(0,sl-loi);
+  const fromL=Math.min(overV,freeL), fromV=Math.min(overL,freeV);
+  const over=overV-fromL+overL-fromV;
+  return{vie,ep,loi,sv,sl,fromV,fromL,over,rv:freeV-fromV,rl:freeL-fromL,re:ep-over};
 }
 function el(tag,text,cls){const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n}
 
@@ -119,18 +124,18 @@ function render(){
   const c=calc(m);
   $('info').textContent=`Salaire de ${eur(m.salary)}, reçu le ${day(m.date)}.`;
   $('envs').replaceChildren(
-    envelope('Vie','vie',c.rv,c.vie,`${eur(c.sv)} dépensés sur ${eur(c.vie)}`),
-    envelope('Épargne','ep',c.ep,c.ep,'30 % mis de côté ce mois-ci'),
-    envelope('Loisirs','loi',c.rl,c.loi,`${eur(c.sl)} dépensés sur ${eur(c.loi)}`));
+    envelope('Vie','vie',c.rv,c.vie,`${eur(c.sv)} de dépenses Vie, budget de ${eur(c.vie)}`+(c.fromV?`. ${eur(c.fromV)} utilisés pour les loisirs`:'')),
+    envelope('Épargne','ep',c.re,c.ep,c.over?`${eur(c.over)} utilisés pour couvrir des dépenses`:'30 % mis de côté ce mois-ci'),
+    envelope('Loisirs','loi',c.rl,c.loi,`${eur(c.sl)} de dépenses Loisirs, budget de ${eur(c.loi)}`+(c.fromL?`. ${eur(c.fromL)} utilisés pour la vie`:'')));
   $('list').replaceChildren();items($('list'),m,true);
-  $('total').textContent=`Épargne cumulée (30 % de chaque mois, en cours inclus) : ${eur(months.reduce((s,x)=>s+calc(x).ep,0))}`;
+  $('total').textContent=`Épargne cumulée (mois en cours inclus) : ${eur(months.reduce((s,x)=>s+calc(x).re,0))}`;
   const past=months.slice(0,-1).reverse();
   $('hist').replaceChildren(...past.map(x=>{
-    const r=calc(x),d=el('details'),ul=el('ul'),net=r.rv+r.rl;
-    d.append(el('summary',`Salaire du ${day(x.date)} : ${net<0?'dépassement de '+eur(-net):'reste '+eur(net)}`),
-      el('p',`Vie : ${eur(r.sv)} dépensés, résultat ${eur(r.rv)}`),
-      el('p',`Loisirs : ${eur(r.sl)} dépensés, résultat ${eur(r.rl)}`),
-      el('p',`Épargne : ${eur(r.ep)}`),ul);
+    const r=calc(x),d=el('details'),ul=el('ul');
+    d.append(el('summary',`Salaire du ${day(x.date)} : ${r.re<0?'dépassement de '+eur(-r.re):r.over?eur(r.over)+' pris sur l’épargne':'reste '+eur(r.rv+r.rl)}`),
+      el('p',`Vie : ${eur(r.sv)} dépensés, reste ${eur(r.rv)}`),
+      el('p',`Loisirs : ${eur(r.sl)} dépensés, reste ${eur(r.rl)}`),
+      el('p',`Épargne : ${eur(r.re)}`),ul);
     items(ul,x,false);return d;
   }));
   if(!past.length)$('hist').append(el('p','Votre premier bilan apparaîtra au prochain « Salaire reçu ».','mute'));
